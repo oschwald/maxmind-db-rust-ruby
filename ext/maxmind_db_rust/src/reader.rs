@@ -1405,7 +1405,22 @@ fn path_from_string(path: RString, _ruby: &magnus::Ruby) -> Result<PathBuf, Erro
 }
 
 #[cfg(not(unix))]
-fn path_from_string(path: RString, _ruby: &magnus::Ruby) -> Result<PathBuf, Error> {
+fn path_from_string(path: RString, ruby: &magnus::Ruby) -> Result<PathBuf, Error> {
+    // On Windows, `File.open` interprets the bytes of a binary path as UTF-8.
+    // `to_string` rejects a binary String that is not ASCII.
+    if path.enc_get() == ruby.ascii8bit_encindex() {
+        // SAFETY: the bytes are copied before Ruby can mutate or free the string.
+        return match std::str::from_utf8(unsafe { path.as_slice() }) {
+            Ok(text) => Ok(PathBuf::from(text)),
+            Err(_) => Err(interpolated_error(
+                ruby,
+                ruby.exception_encoding_error(),
+                "The database path is not valid UTF-8: ",
+                path.as_value(),
+                "",
+            )),
+        };
+    }
     Ok(PathBuf::from(path.to_string()?))
 }
 
