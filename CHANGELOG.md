@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- On Windows, `Reader.new` now opens a path that is tagged as binary
+  (`ASCII-8BIT`) and holds UTF-8 bytes, such as `"café.mmdb".b`, as `File.open`
+  does. Previously it raised `EncodingError` if the path was not ASCII. A
+  binary path that is not valid UTF-8 still raises `EncodingError`.
+
 ## [0.8.0] - 2026-11-25
 
 ### Changed

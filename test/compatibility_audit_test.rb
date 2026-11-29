@@ -273,6 +273,57 @@ class CompatibilityAuditTest < Minitest::Test
     end
   end
 
+  def test_binary_path_with_utf8_bytes_opens_like_file_open
+    skip 'Test database not found' unless File.exist?(test_db_path)
+
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "caf\u00e9.mmdb")
+      FileUtils.cp(test_db_path, path)
+      binary = path.b
+
+      assert_equal File.size(path), File.open(binary, &:size)
+      OFFICIAL_PATH_MODES.each do |mode_name|
+        reader = MaxMind::DB::Rust::Reader.new(binary, mode: MaxMind::DB::Rust.const_get(mode_name))
+
+        assert_equal 'GeoIP2-City', reader.metadata.database_type, mode_name.to_s
+      ensure
+        # Windows cannot remove the directory while a reader has the file open.
+        reader&.close
+      end
+    end
+  end
+
+  def test_windows_converts_text_path_to_utf8_like_file_open
+    skip 'Requires Windows' unless Gem.win_platform?
+    skip 'Test database not found' unless File.exist?(test_db_path)
+
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "caf\u00e9.mmdb")
+      FileUtils.cp(test_db_path, path)
+      latin1 = path.encode('ISO-8859-1')
+
+      assert_equal File.size(path), File.open(latin1, &:size)
+      reader = MaxMind::DB::Rust::Reader.new(latin1)
+      begin
+        assert_equal 'GeoIP2-City', reader.metadata.database_type
+      ensure
+        # Windows cannot remove the directory while a reader has the file open.
+        reader.close
+      end
+    end
+  end
+
+  def test_windows_binary_path_with_invalid_utf8_raises_encoding_error
+    skip 'Requires Windows' unless Gem.win_platform?
+
+    OFFICIAL_PATH_MODES.each do |mode_name|
+      error = assert_raises(EncodingError, mode_name.to_s) do
+        MaxMind::DB::Rust::Reader.new("caf\xE9.mmdb".b, mode: MaxMind::DB::Rust.const_get(mode_name))
+      end
+      assert_equal "The database path is not valid UTF-8: caf\xE9.mmdb".b, error.message.b
+    end
+  end
+
   def test_open_error_messages_keep_the_path_encoding
     skip 'Linux passes path bytes to the OS unchanged' unless RUBY_PLATFORM.include?('linux')
 
