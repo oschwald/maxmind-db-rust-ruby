@@ -101,6 +101,28 @@ class BadDataTest < Minitest::Test
     end
   end
 
+  def test_database_without_languages_metadata_opens
+    database = handmade_database(tree: one_node_tree(1 + 16, 1), languages: false)
+    reader = MaxMind::DB::Rust::Reader.new(database, mode: MaxMind::DB::Rust::MODE_PARAM_IS_BUFFER)
+
+    assert_empty reader.metadata.languages
+    assert_equal({ 'a' => 'b' }, reader.get('1.1.1.1'))
+  ensure
+    reader&.close
+  end
+
+  def test_search_tree_cycle_raises_invalid_database_error
+    # The left record points back to node 0, so a lookup of 0.0.0.0 uses every
+    # address bit without reaching data.
+    database = handmade_database(tree: one_node_tree(0, 1))
+    reader = MaxMind::DB::Rust::Reader.new(database, mode: MaxMind::DB::Rust::MODE_PARAM_IS_BUFFER)
+
+    assert_raises(MaxMind::DB::Rust::InvalidDatabaseError) { reader.get('0.0.0.0') }
+    assert_raises(MaxMind::DB::Rust::InvalidDatabaseError) { reader.get_with_prefix_length('0.0.0.0') }
+  ensure
+    reader&.close
+  end
+
   private
 
   def resource_limited_reader
@@ -124,5 +146,41 @@ class BadDataTest < Minitest::Test
     reader.verify
   ensure
     reader&.close
+  end
+
+  # Builds a one-node IPv4 database with 24-bit records whose data section
+  # holds the map {"a" => "b"}.
+  def handmade_database(tree:, languages: true)
+    metadata = [
+      ['binary_format_major_version', mmdb_uint16(2)],
+      ['binary_format_minor_version', mmdb_uint16(0)],
+      ['build_epoch', mmdb_control(9, 8, [1].pack('Q>'))],
+      ['database_type', mmdb_string('Test')],
+      ['description', mmdb_map([['en', mmdb_string('Test')]])],
+      ['ip_version', mmdb_uint16(4)],
+    ]
+    metadata << ['languages', mmdb_control(11, 1, mmdb_string('en'))] if languages
+    metadata << ['node_count', mmdb_control(6, 4, [1].pack('N'))]
+    metadata << ['record_size', mmdb_uint16(24)]
+    data = mmdb_map([['a', mmdb_string('b')]])
+
+    tree + ("\0" * 16) + data + "\xAB\xCD\xEFMaxMind.com".b + mmdb_map(metadata)
+  end
+
+  def one_node_tree(left, right)
+    [left].pack('N')[1, 3] + [right].pack('N')[1, 3]
+  end
+
+  def mmdb_control(type, size, payload)
+    header = type <= 7 ? [(type << 5) | size].pack('C') : [size, type - 7].pack('CC')
+    (header + payload).b
+  end
+
+  def mmdb_string(value) = mmdb_control(2, value.bytesize, value.b)
+
+  def mmdb_uint16(value) = mmdb_control(5, 2, [value].pack('n'))
+
+  def mmdb_map(pairs)
+    mmdb_control(7, pairs.size, pairs.map { |key, value| mmdb_string(key) + value }.join.b)
   end
 end
