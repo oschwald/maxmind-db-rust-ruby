@@ -396,6 +396,10 @@ Known differences from the official gem:
 - Lookups on a closed reader raise `RuntimeError` rather than `IOError`.
 - Unknown options raise `ArgumentError`. The official gem ignores them.
 - Readers cannot be copied with `dup` or `clone`.
+- A database whose metadata `description` map repeats a language key raises
+  `InvalidDatabaseError`. The official gem keeps the last description.
+- For a database without the optional `languages` metadata key,
+  `metadata.languages` returns `[]`. The official gem returns `nil`.
 
 ## Performance
 
