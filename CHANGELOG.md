@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Upgraded the `maxminddb` crate from 0.33.0 to 0.34.0. This changes how the
+  reader handles some unusual or corrupt databases:
+  - `Reader.new` raises `InvalidDatabaseError` for a database whose metadata
+    `description` map repeats a language key. Previously it kept the last
+    description, as the official gem does.
+  - A database without the optional `languages` metadata key now opens, and
+    `metadata.languages` returns `[]`. Previously `Reader.new` raised
+    `InvalidDatabaseError`. The official gem returns `nil`.
+  - A lookup that uses every address bit without reaching a record, as in a
+    search tree with a cycle, raises `InvalidDatabaseError`, as the official
+    gem does. Previously it returned `nil`.
+  - Lookups and `Reader#verify` raise `InvalidDatabaseError` for a record with
+    a map key that is not a string. Previously a byte-string key was returned
+    as a String.
+
 ### Fixed
 
 - On Windows, `Reader.new` now opens a path that is tagged as binary
