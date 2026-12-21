@@ -184,7 +184,7 @@ jobs:
           gem build maxmind-db-rust.gemspec
 
       - name: Smoke test source gem
-        run: |
+        run: | # zizmor: ignore[adhoc-packages] installs the gem this job built
           install_dir="$(mktemp -d)"
           gcc_include="$(dirname "$(dirname "$(command -v gcc)")")/lib/gcc/$(gcc -dumpmachine)/$(gcc -dumpversion | cut -d. -f1)/include"
           BINDGEN_EXTRA_CLANG_ARGS="-I${gcc_include}" gem install ./*.gem --install-dir "$install_dir" --bindir "$install_dir/bin" --no-document

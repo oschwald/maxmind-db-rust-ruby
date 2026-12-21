@@ -121,7 +121,7 @@ jobs:
           toolchain: stable
 
       - name: Install official maxmind-db gem
-        run: gem install maxmind-db --no-document
+        run: gem install maxmind-db --no-document # zizmor: ignore[adhoc-packages] tests parity with the newest official gem
 
       - name: Compile extension
         run: bundle exec rake compile
