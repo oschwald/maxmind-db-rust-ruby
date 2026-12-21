@@ -23,7 +23,7 @@ jobs:
   test:
     name: Test
     if: github.event_name == 'release'
-    uses: ./.github/workflows/test.yml
+    uses: $/.github/workflows/test.yml
     permissions:
       contents: read
 
