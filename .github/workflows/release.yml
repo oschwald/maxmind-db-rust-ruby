@@ -23,7 +23,7 @@ jobs:
   test:
     name: Test
     if: github.event_name == 'release'
-    uses: ./.github/workflows/test.yml
+    uses: $/.github/workflows/test.yml
     permissions:
       contents: read
 
@@ -175,14 +175,16 @@ jobs:
           ruby-version: "4.0"
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
       - name: Build source gem
         run: |
           gem build maxmind-db-rust.gemspec
 
       - name: Smoke test source gem
-        run: |
+        run: | # zizmor: ignore[adhoc-packages] installs the gem this job built
           install_dir="$(mktemp -d)"
           gcc_include="$(dirname "$(dirname "$(command -v gcc)")")/lib/gcc/$(gcc -dumpmachine)/$(gcc -dumpversion | cut -d. -f1)/include"
           BINDGEN_EXTRA_CLANG_ARGS="-I${gcc_include}" gem install ./*.gem --install-dir "$install_dir" --bindir "$install_dir/bin" --no-document
