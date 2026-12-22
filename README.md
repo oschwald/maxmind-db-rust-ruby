@@ -309,9 +309,10 @@ Get metadata about the database. Like the official gem, this still works after `
 
 Perform a comprehensive validation of the database metadata, search tree, data
 section separator, and referenced data records. Verification traverses the
-entire database and may use memory proportional to the number of distinct
-referenced values, so it is intended for explicit integrity checks rather than
-the lookup hot path.
+entire database, so it is intended for explicit integrity checks rather than the
+lookup hot path. It allocates 3 bytes for each search tree node and up to 1 bit
+for each byte of the data section. It also uses memory proportional to the
+number of distinct referenced values.
 
 Verification runs without holding Ruby's global VM lock, so other Ruby threads
 keep running while it works. It cannot be cancelled part way through:
@@ -344,9 +345,15 @@ Iterate over networks in the database.
 
 **Returns:** Enumerator if no block given
 
+On a large crafted file, one step can block all Ruby threads for many seconds,
+and `Timeout` and Ctrl-C cannot interrupt it. Run `verify` first on a file that
+you do not trust. A crafted file can pass `verify` and still block, so iterate in
+a separate process if that matters.
+
 **Raises:**
 
 - `ArgumentError`: If network CIDR is invalid, IPv6 network specified for IPv4-only database, or more than one argument is given. These are raised even when no block is given.
+- `MaxMind::DB::Rust::InvalidDatabaseError`: If the database is corrupt, or if iteration visits too many search tree nodes. The error can follow networks that were already yielded.
 
 ### `MaxMind::DB::Rust::Metadata`
 

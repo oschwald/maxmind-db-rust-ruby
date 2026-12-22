@@ -3,6 +3,8 @@
 require 'test_helper'
 
 class BadDataTest < Minitest::Test
+  include ChildProcessHelper
+
   TEST_DATA_DIR = File.join(__dir__, 'data', 'MaxMind-DB', 'test-data')
   EMPTY_METADATA_PATHS = Dir[File.join(__dir__, 'data', 'MaxMind-DB', 'bad-data', 'libmaxminddb',
                                        'libmaxminddb-empty-*-last-in-metadata.mmdb')].freeze
@@ -66,7 +68,7 @@ class BadDataTest < Minitest::Test
 
     error = assert_raises(MaxMind::DB::Rust::InvalidDatabaseError) { reader.each.to_a }
 
-    assert_match(/bad data/, error.message)
+    assert_match(/resource limit exceeded.*maximum number of data structure values/, error.message)
   ensure
     reader&.close
   end
@@ -123,7 +125,66 @@ class BadDataTest < Minitest::Test
     reader&.close
   end
 
+  # Without a limit in the crate, these calls hang and nothing can interrupt
+  # them, so they run in a child process.
+  def test_tree_with_too_many_paths_raises_invalid_database_error
+    database = many_paths_database(97)
+
+    ['each {}', "each('::/0') {}", 'each.next', 'first', 'to_a', 'verify'].each do |call|
+      out, message = run_until_invalid_database_error(database, call)
+
+      assert_empty out, call
+      assert_match(/visited too many search tree nodes/, message, call)
+    end
+  end
+
+  def test_tree_with_too_many_paths_yields_networks_before_the_error
+    out, message = run_until_invalid_database_error(many_paths_database(97 + 16), 'each { |network, _| puts network }')
+
+    assert_equal %w[0.0.0.0 128.0.0.0], out.split
+    assert_match(/visited too many search tree nodes/, message)
+  end
+
+  def test_verify_accepts_identical_subtrees_stored_once
+    # Every /16 has the same record, so each level needs only one node.
+    nodes = 16
+    record = nodes + 16
+    tree = (1..nodes).map { |child| one_node_tree(*[child == nodes ? record : child] * 2) }.join
+    reader = MaxMind::DB::Rust::Reader.new(handmade_database(tree:), mode: MaxMind::DB::Rust::MODE_PARAM_IS_BUFFER)
+
+    assert reader.verify
+  ensure
+    reader&.close
+  end
+
   private
+
+  # Builds an IPv6 database in which both records of each of the 96 nodes above
+  # the IPv4 subtree point to the next node. That gives 2^96 paths to the
+  # subtree. Iteration skips all but one of them as aliases.
+  def many_paths_database(ipv4_record)
+    tree = (1..96).map { |child| one_node_tree(child, child) }.join + one_node_tree(ipv4_record, ipv4_record)
+    handmade_database(tree:, ip_version: 6)
+  end
+
+  # Returns the output of the call and the message of its error.
+  def run_until_invalid_database_error(database, call)
+    status, out, err = run_child(<<~RUBY)
+      $LOAD_PATH.unshift(#{File.expand_path('../lib', __dir__).dump})
+      require 'maxmind/db/rust'
+
+      reader = MaxMind::DB::Rust::Reader.new(#{database.dump}.b, mode: MaxMind::DB::Rust::MODE_PARAM_IS_BUFFER)
+      begin
+        reader.#{call}
+        abort 'no error'
+      rescue MaxMind::DB::Rust::InvalidDatabaseError => e
+        warn e.message
+      end
+    RUBY
+
+    assert_predicate status, :success?, "#{call}: #{err}"
+    [out, err]
+  end
 
   def resource_limited_reader
     path = File.join(TEST_DATA_DIR, 'MaxMind-DB-test-decoder-value-limit-over.mmdb')
@@ -148,19 +209,19 @@ class BadDataTest < Minitest::Test
     reader&.close
   end
 
-  # Builds a one-node IPv4 database with 24-bit records whose data section
-  # holds the map {"a" => "b"}.
-  def handmade_database(tree:, languages: true)
+  # Builds a database with 24-bit records whose data section holds the map
+  # {"a" => "b"}.
+  def handmade_database(tree:, ip_version: 4, languages: true)
     metadata = [
       ['binary_format_major_version', mmdb_uint16(2)],
       ['binary_format_minor_version', mmdb_uint16(0)],
       ['build_epoch', mmdb_control(9, 8, [1].pack('Q>'))],
       ['database_type', mmdb_string('Test')],
       ['description', mmdb_map([['en', mmdb_string('Test')]])],
-      ['ip_version', mmdb_uint16(4)],
+      ['ip_version', mmdb_uint16(ip_version)],
     ]
     metadata << ['languages', mmdb_control(11, 1, mmdb_string('en'))] if languages
-    metadata << ['node_count', mmdb_control(6, 4, [1].pack('N'))]
+    metadata << ['node_count', mmdb_control(6, 4, [tree.bytesize / 6].pack('N'))]
     metadata << ['record_size', mmdb_uint16(24)]
     data = mmdb_map([['a', mmdb_string('b')]])
 

@@ -238,8 +238,11 @@ impl NetworkIterator {
             }
             Some(Err(MaxMindDbError::InvalidDatabase { .. }))
             | Some(Err(MaxMindDbError::Decoding { .. }))
-            | Some(Err(MaxMindDbError::ResourceLimit { .. }))
             | Some(Err(MaxMindDbError::Io(_))) => Err(invalid_database_exception(ERR_BAD_DATA)),
+            // A valid database can reach a limit, so name the limit.
+            Some(Err(e @ MaxMindDbError::ResourceLimit { .. })) => Err(invalid_database_exception(
+                &format!("Database iteration failed: {e}"),
+            )),
             Some(Err(e)) => Err(Error::new(
                 ruby.exception_runtime_error(),
                 format!("Database iteration failed: {}", e),
