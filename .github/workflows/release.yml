@@ -56,6 +56,15 @@ jobs:
   build-native-gems:
     name: Build native gem for ${{ matrix.platform }}
     runs-on: ubuntu-latest
+    # The SHA-256 of each gem. The matrix jobs share these outputs, so each
+    # platform needs its own name.
+    outputs:
+      x86_64-linux: ${{ steps.sha256.outputs.x86_64-linux }}
+      aarch64-linux: ${{ steps.sha256.outputs.aarch64-linux }}
+      x86_64-darwin: ${{ steps.sha256.outputs.x86_64-darwin }}
+      arm64-darwin: ${{ steps.sha256.outputs.arm64-darwin }}
+      x64-mingw-ucrt: ${{ steps.sha256.outputs.x64-mingw-ucrt }}
+      x86_64-linux-musl: ${{ steps.sha256.outputs.x86_64-linux-musl }}
     strategy:
       fail-fast: false
       matrix:
@@ -77,12 +86,34 @@ jobs:
         with:
           ruby-version: "4.0"
 
+      # Published gems must not contain anything restored from the shared cache.
+      # The value is random because other jobs in this run know the run ID.
+      - name: Choose an unused cache version for a release
+        if: github.event_name == 'release'
+        id: release-cache
+        run: |
+          suffix="$(openssl rand -hex 16)"
+          echo "version=release-$suffix" >> "$GITHUB_OUTPUT"
+
       - name: Build native gem
         uses: oxidize-rb/actions/cross-gem@ec90b4aa48795518d79be3f5cc478d1d7ccd02a8 # v1
         id: cross-gem
         with:
           platform: ${{ matrix.platform }}
           ruby-versions: "3.3,3.4,4.0"
+          cache-version: ${{ steps.release-cache.outputs.version || 'v0' }}
+          # The cleanup runs two actions and a downloaded binary that the pin
+          # above does not cover.
+          cargo-cache-clean: ${{ github.event_name != 'release' }}
+
+      - name: Record the gem checksum
+        id: sha256
+        env:
+          GEM: ${{ steps.cross-gem.outputs.gem-path }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          sum="$(sha256sum "$GEM")"
+          echo "$PLATFORM=${sum%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Upload gem artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -163,6 +194,8 @@ jobs:
   build-source-gem:
     name: Build source gem
     runs-on: ubuntu-latest
+    outputs:
+      sha256: ${{ steps.sha256.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -174,21 +207,15 @@ jobs:
         with:
           ruby-version: "4.0"
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
-
       - name: Build source gem
         run: |
           gem build maxmind-db-rust.gemspec
 
-      - name: Smoke test source gem
-        run: | # zizmor: ignore[adhoc-packages] installs the gem this job built
-          install_dir="$(mktemp -d)"
-          gcc_include="$(dirname "$(dirname "$(command -v gcc)")")/lib/gcc/$(gcc -dumpmachine)/$(gcc -dumpversion | cut -d. -f1)/include"
-          BINDGEN_EXTRA_CLANG_ARGS="-I${gcc_include}" gem install ./*.gem --install-dir "$install_dir" --bindir "$install_dir/bin" --no-document
-          GEM_HOME="$install_dir" GEM_PATH="$install_dir" ruby -e 'require "maxmind/db/rust"; puts MaxMind::DB::Rust::Reader'
+      - name: Record the gem checksum
+        id: sha256
+        run: |
+          sum="$(sha256sum ./*.gem)"
+          echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Upload source gem artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -196,6 +223,36 @@ jobs:
           name: gem-source
           path: "*.gem"
           if-no-files-found: error
+
+  # Install the source gem and load its extension. This is a separate job because
+  # the install runs code from gem dependencies, which could change the gem file
+  # before the upload.
+  smoke-test-source-gem:
+    name: Smoke test source gem
+    needs: build-source-gem
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        with:
+          ruby-version: "4.0"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - name: Download source gem artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gem-source
+
+      - name: Smoke test source gem
+        run: | # zizmor: ignore[adhoc-packages] installs the gem this run built; the job has no secrets or publish rights
+          install_dir="$(mktemp -d)"
+          gcc_include="$(dirname "$(dirname "$(command -v gcc)")")/lib/gcc/$(gcc -dumpmachine)/$(gcc -dumpversion | cut -d. -f1)/include"
+          BINDGEN_EXTRA_CLANG_ARGS="-I${gcc_include}" gem install ./*.gem --install-dir "$install_dir" --bindir "$install_dir/bin" --no-document
+          GEM_HOME="$install_dir" GEM_PATH="$install_dir" ruby -e 'require "maxmind/db/rust"; puts MaxMind::DB::Rust::Reader'
 
   # Release all gems to RubyGems (only on release events)
   release:
@@ -208,6 +265,7 @@ jobs:
       - build-source-gem
       - smoke-test-musl-gem
       - smoke-test-native-gems
+      - smoke-test-source-gem
     if: github.event_name == 'release'
     environment: RubyGems
 
@@ -231,6 +289,30 @@ jobs:
           path: all-gems
           pattern: gem-*
           merge-multiple: true
+
+      # Any job in this run can replace or add an artifact, but only the build
+      # jobs can set these checksums.
+      - name: Check that the gems are the ones that the build jobs made
+        env:
+          NATIVE_SHA256: ${{ toJSON(needs.build-native-gems.outputs) }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          SOURCE_SHA256: ${{ needs.build-source-gem.outputs.sha256 }}
+        run: |
+          prefix="maxmind-db-rust-${RELEASE_TAG#v}"
+          sums="$RUNNER_TEMP/gems.sha256"
+          {
+            echo "$SOURCE_SHA256  $prefix.gem"
+            jq -r --arg prefix "$prefix" \
+              'to_entries[] | "\(.value)  \($prefix)-\(.key).gem"' <<< "$NATIVE_SHA256"
+          } > "$sums"
+          expected="$(wc -l < "$sums")"
+          found="$(find all-gems -mindepth 1 | wc -l)"
+          if [ "$expected" -ne 7 ] || [ "$found" -ne 7 ]; then
+            echo "::error::Expected 7 gems, but the build jobs recorded $expected checksums and the download has $found files"
+            exit 1
+          fi
+          cd all-gems
+          sha256sum --check --strict "$sums"
 
       - name: List gems to be released
         run: |
