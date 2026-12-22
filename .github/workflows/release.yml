@@ -77,12 +77,22 @@ jobs:
         with:
           ruby-version: "4.0"
 
+      # Published gems must not contain anything restored from the shared cache.
+      # The value is random because other jobs in this run know the run ID.
+      - name: Choose an unused cache version for a release
+        if: github.event_name == 'release'
+        id: release-cache
+        run: |
+          suffix="$(openssl rand -hex 16)"
+          echo "version=release-$suffix" >> "$GITHUB_OUTPUT"
+
       - name: Build native gem
         uses: oxidize-rb/actions/cross-gem@ec90b4aa48795518d79be3f5cc478d1d7ccd02a8 # v1
         id: cross-gem
         with:
           platform: ${{ matrix.platform }}
           ruby-versions: "3.3,3.4,4.0"
+          cache-version: ${{ steps.release-cache.outputs.version || 'v0' }}
 
       - name: Upload gem artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
