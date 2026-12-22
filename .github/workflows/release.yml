@@ -184,21 +184,9 @@ jobs:
         with:
           ruby-version: "4.0"
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
-
       - name: Build source gem
         run: |
           gem build maxmind-db-rust.gemspec
-
-      - name: Smoke test source gem
-        run: | # zizmor: ignore[adhoc-packages] installs the gem this job built
-          install_dir="$(mktemp -d)"
-          gcc_include="$(dirname "$(dirname "$(command -v gcc)")")/lib/gcc/$(gcc -dumpmachine)/$(gcc -dumpversion | cut -d. -f1)/include"
-          BINDGEN_EXTRA_CLANG_ARGS="-I${gcc_include}" gem install ./*.gem --install-dir "$install_dir" --bindir "$install_dir/bin" --no-document
-          GEM_HOME="$install_dir" GEM_PATH="$install_dir" ruby -e 'require "maxmind/db/rust"; puts MaxMind::DB::Rust::Reader'
 
       - name: Upload source gem artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -206,6 +194,36 @@ jobs:
           name: gem-source
           path: "*.gem"
           if-no-files-found: error
+
+  # Install the source gem and load its extension. This is a separate job because
+  # the install runs code from gem dependencies, which could change the gem file
+  # before the upload.
+  smoke-test-source-gem:
+    name: Smoke test source gem
+    needs: build-source-gem
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        with:
+          ruby-version: "4.0"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - name: Download source gem artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gem-source
+
+      - name: Smoke test source gem
+        run: | # zizmor: ignore[adhoc-packages] installs the gem this run built; the job has no secrets or publish rights
+          install_dir="$(mktemp -d)"
+          gcc_include="$(dirname "$(dirname "$(command -v gcc)")")/lib/gcc/$(gcc -dumpmachine)/$(gcc -dumpversion | cut -d. -f1)/include"
+          BINDGEN_EXTRA_CLANG_ARGS="-I${gcc_include}" gem install ./*.gem --install-dir "$install_dir" --bindir "$install_dir/bin" --no-document
+          GEM_HOME="$install_dir" GEM_PATH="$install_dir" ruby -e 'require "maxmind/db/rust"; puts MaxMind::DB::Rust::Reader'
 
   # Release all gems to RubyGems (only on release events)
   release:
@@ -218,6 +236,7 @@ jobs:
       - build-source-gem
       - smoke-test-musl-gem
       - smoke-test-native-gems
+      - smoke-test-source-gem
     if: github.event_name == 'release'
     environment: RubyGems
 
