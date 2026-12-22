@@ -56,6 +56,15 @@ jobs:
   build-native-gems:
     name: Build native gem for ${{ matrix.platform }}
     runs-on: ubuntu-latest
+    # The SHA-256 of each gem. The matrix jobs share these outputs, so each
+    # platform needs its own name.
+    outputs:
+      x86_64-linux: ${{ steps.sha256.outputs.x86_64-linux }}
+      aarch64-linux: ${{ steps.sha256.outputs.aarch64-linux }}
+      x86_64-darwin: ${{ steps.sha256.outputs.x86_64-darwin }}
+      arm64-darwin: ${{ steps.sha256.outputs.arm64-darwin }}
+      x64-mingw-ucrt: ${{ steps.sha256.outputs.x64-mingw-ucrt }}
+      x86_64-linux-musl: ${{ steps.sha256.outputs.x86_64-linux-musl }}
     strategy:
       fail-fast: false
       matrix:
@@ -96,6 +105,15 @@ jobs:
           # The cleanup runs two actions and a downloaded binary that the pin
           # above does not cover.
           cargo-cache-clean: ${{ github.event_name != 'release' }}
+
+      - name: Record the gem checksum
+        id: sha256
+        env:
+          GEM: ${{ steps.cross-gem.outputs.gem-path }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          sum="$(sha256sum "$GEM")"
+          echo "$PLATFORM=${sum%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Upload gem artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -176,6 +194,8 @@ jobs:
   build-source-gem:
     name: Build source gem
     runs-on: ubuntu-latest
+    outputs:
+      sha256: ${{ steps.sha256.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -190,6 +210,12 @@ jobs:
       - name: Build source gem
         run: |
           gem build maxmind-db-rust.gemspec
+
+      - name: Record the gem checksum
+        id: sha256
+        run: |
+          sum="$(sha256sum ./*.gem)"
+          echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Upload source gem artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -263,6 +289,30 @@ jobs:
           path: all-gems
           pattern: gem-*
           merge-multiple: true
+
+      # Any job in this run can replace or add an artifact, but only the build
+      # jobs can set these checksums.
+      - name: Check that the gems are the ones that the build jobs made
+        env:
+          NATIVE_SHA256: ${{ toJSON(needs.build-native-gems.outputs) }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          SOURCE_SHA256: ${{ needs.build-source-gem.outputs.sha256 }}
+        run: |
+          prefix="maxmind-db-rust-${RELEASE_TAG#v}"
+          sums="$RUNNER_TEMP/gems.sha256"
+          {
+            echo "$SOURCE_SHA256  $prefix.gem"
+            jq -r --arg prefix "$prefix" \
+              'to_entries[] | "\(.value)  \($prefix)-\(.key).gem"' <<< "$NATIVE_SHA256"
+          } > "$sums"
+          expected="$(wc -l < "$sums")"
+          found="$(find all-gems -mindepth 1 | wc -l)"
+          if [ "$expected" -ne 7 ] || [ "$found" -ne 7 ]; then
+            echo "::error::Expected 7 gems, but the build jobs recorded $expected checksums and the download has $found files"
+            exit 1
+          fi
+          cd all-gems
+          sha256sum --check --strict "$sums"
 
       - name: List gems to be released
         run: |
