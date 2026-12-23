@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.9.0] - 2026-12-23
 
 ### Changed
 
@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Lookups and `Reader#verify` raise `InvalidDatabaseError` for a record with
     a map key that is not a string. Previously a byte-string key was returned
     as a String.
+  - Lookups and `Reader#verify` raise `InvalidDatabaseError` for a record with
+    an extended type byte of zero. Previously it was read as a map.
+  - `Reader#verify` also rejects a pointer to another pointer, and counts the
+    full nesting depth each time it reaches a shared value.
 
 ### Fixed
 
@@ -356,6 +360,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MODE_FILE support (use MODE_MMAP instead)
 - File descriptor support in constructor
 
+[0.9.0]: https://github.com/oschwald/maxmind-db-rust-ruby/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/oschwald/maxmind-db-rust-ruby/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/oschwald/maxmind-db-rust-ruby/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/oschwald/maxmind-db-rust-ruby/compare/v0.5.0...v0.6.0
