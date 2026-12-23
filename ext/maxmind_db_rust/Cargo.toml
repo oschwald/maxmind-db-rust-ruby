@@ -16,7 +16,7 @@ crate-type = ["cdylib"]
 arc-swap = "1.9"
 ipnetwork = "0.21"
 magnus = { version = "0.9", features = ["rb-sys"] }
-maxminddb = "0.34.0"
+maxminddb = "0.34.1"
 memmap2 = "0.9"
 rb-sys = { version = "0.9", default-features = false }
 rustc-hash = "2.1"

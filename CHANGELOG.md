@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Upgraded the `maxminddb` crate from 0.33.0 to 0.34.0. This changes how the
+- Upgraded the `maxminddb` crate from 0.33.0 to 0.34.1. This changes how the
   reader handles some unusual or corrupt databases:
   - `Reader.new` raises `InvalidDatabaseError` for a database whose metadata
     `description` map repeats a language key. Previously it kept the last
@@ -26,6 +26,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Reader#each`, the Enumerable methods and `Reader#verify` now raise
+  `InvalidDatabaseError` for a database whose search tree has too many paths.
+  Previously, a corrupt database of less than 1 KB could keep them running
+  without end. The limit is 128 node visits for each node in the tree, or
+  1,048,576 visits if that is larger. A valid database in which very many
+  branches share nodes can also reach it. `Timeout` and Ctrl-C still cannot
+  interrupt `verify` or a single step of `each`, which can take many seconds on
+  a large crafted file.
+- `Reader#each` now names the limit in the error message if a database exceeds
+  one. Previously, the message said that the data section contains bad data.
+- `Reader#verify` no longer rejects valid databases that store identical search
+  subtrees once. It now rejects a database whose search tree is too deep below
+  an IPv4 alias.
 - On Windows, `Reader.new` now opens a path that is tagged as binary
   (`ASCII-8BIT`) and holds UTF-8 bytes, such as `"café.mmdb".b`, as `File.open`
   does. Previously it raised `EncodingError` if the path was not ASCII. A
