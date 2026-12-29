@@ -163,7 +163,8 @@ jobs:
           name: gem-${{ matrix.platform }}
 
       - name: Smoke test native gem
-        run: | # zizmor: ignore[adhoc-packages] installs the gem this run built; the job has no secrets or publish rights
+        run:
+          | # zizmor: ignore[adhoc-packages] installs the gem this run built; the job has no secrets or publish rights
           gem install ./*.gem --no-document
           ruby -e 'require "maxmind/db/rust"; puts MaxMind::DB::Rust::Reader'
 
@@ -248,7 +249,8 @@ jobs:
           name: gem-source
 
       - name: Smoke test source gem
-        run: | # zizmor: ignore[adhoc-packages] installs the gem this run built; the job has no secrets or publish rights
+        run:
+          | # zizmor: ignore[adhoc-packages] installs the gem this run built; the job has no secrets or publish rights
           install_dir="$(mktemp -d)"
           gcc_include="$(dirname "$(dirname "$(command -v gcc)")")/lib/gcc/$(gcc -dumpmachine)/$(gcc -dumpversion | cut -d. -f1)/include"
           BINDGEN_EXTRA_CLANG_ARGS="-I${gcc_include}" gem install ./*.gem --install-dir "$install_dir" --bindir "$install_dir/bin" --no-document
