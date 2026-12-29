@@ -82,9 +82,9 @@ jobs:
           submodules: recursive
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
-          ruby-version: "4.0"
+          ruby-version: "4.1"
 
       # Published gems must not contain anything restored from the shared cache.
       # The value is random because other jobs in this run know the run ID.
@@ -100,6 +100,8 @@ jobs:
         id: cross-gem
         with:
           platform: ${{ matrix.platform }}
+          # rb_sys 0.9.130 pins rake-compiler-dock 1.12.0, which stops at Ruby 4.0.
+          # Add 4.1 here and to both native smoke test matrices when rb_sys supports it.
           ruby-versions: "3.3,3.4,4.0"
           cache-version: ${{ steps.release-cache.outputs.version || 'v0' }}
           # The cleanup runs two actions and a downloaded binary that the pin
@@ -153,7 +155,7 @@ jobs:
         shell: bash
     steps:
       - name: Set up Ruby
-        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           ruby-version: ${{ matrix.ruby }}
 
@@ -204,9 +206,9 @@ jobs:
           submodules: recursive
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
-          ruby-version: "4.0"
+          ruby-version: "4.1"
 
       - name: Build source gem
         run: |
@@ -234,9 +236,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Set up Ruby
-        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
-          ruby-version: "4.0"
+          ruby-version: "4.1"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -281,9 +283,9 @@ jobs:
           persist-credentials: false
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
-          ruby-version: "4.0"
+          ruby-version: "4.1"
 
       - name: Download all gem artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8

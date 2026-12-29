@@ -43,6 +43,9 @@ gem install maxmind-db-rust
 - Ruby 3.3 or higher
 - Rust 1.85 or higher (for building from source)
 
+On Ruby 4.1, RubyGems installs the source gem. You need Rust to build the
+extension. Precompiled gems are available for Ruby 3.3, 3.4, and 4.0.
+
 ## Usage
 
 ### Basic Usage
