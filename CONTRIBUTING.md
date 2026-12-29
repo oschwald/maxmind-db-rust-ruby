@@ -18,8 +18,9 @@ Thank you for your interest in contributing to maxmind-db-rust! This document pr
 
 ### Prerequisites
 
-- Ruby 3.3 or higher
-- Rust toolchain (stable)
+- Ruby 3.3 or higher with development headers
+- Rust 1.85 or higher (stable)
+- A C compiler, Make, and `libclang`
 - Bundler
 - Git
 
@@ -466,8 +467,9 @@ We follow [Semantic Versioning](https://semver.org/):
      - `arm64-darwin` (macOS Apple Silicon)
      - `x64-mingw-ucrt` (Windows)
      - `x86_64-linux-musl` (Alpine Linux)
-   - Install and load each native gem on every supported Ruby version
-   - Build a source gem (fallback for unsupported platforms)
+   - Install and load each native gem on Ruby 3.3, 3.4, and 4.0
+   - Build the source gem, then install and load it on Ruby 4.1 on Linux,
+     macOS, and Windows
    - Push all gems to RubyGems.org
 
 ### Building Native Gems
