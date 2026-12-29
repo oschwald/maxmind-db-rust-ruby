@@ -96,7 +96,7 @@ jobs:
           echo "version=release-$suffix" >> "$GITHUB_OUTPUT"
 
       - name: Build native gem
-        uses: oxidize-rb/actions/cross-gem@ec90b4aa48795518d79be3f5cc478d1d7ccd02a8 # v1
+        uses: oxidize-rb/actions/cross-gem@e36686534da417104bb84432725f4bb881ee34c3 # main
         id: cross-gem
         with:
           platform: ${{ matrix.platform }}
