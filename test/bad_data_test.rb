@@ -74,6 +74,17 @@ class BadDataTest < Minitest::Test
     reader&.close
   end
 
+  def test_iteration_rejects_a_corrupt_record
+    path = File.join(TEST_DATA_DIR, 'GeoIP2-City-Test-Broken-Double-Format.mmdb')
+    reader = MaxMind::DB::Rust::Reader.new(path)
+
+    error = assert_raises(MaxMind::DB::Rust::InvalidDatabaseError) { reader.to_a }
+
+    assert_match(/bad data/, error.message)
+  ensure
+    reader&.close
+  end
+
   def test_payload_resource_limit_raises_invalid_database_error
     path = File.join(TEST_DATA_DIR, 'MaxMind-DB-test-decoder-payload-limit-over.mmdb')
     reader = MaxMind::DB::Rust::Reader.new(path)
@@ -122,6 +133,9 @@ class BadDataTest < Minitest::Test
 
     assert_raises(MaxMind::DB::Rust::InvalidDatabaseError) { reader.get('0.0.0.0') }
     assert_raises(MaxMind::DB::Rust::InvalidDatabaseError) { reader.get_with_prefix_length('0.0.0.0') }
+    error = assert_raises(MaxMind::DB::Rust::InvalidDatabaseError) { reader.first }
+
+    assert_match(/bad data/, error.message)
   ensure
     reader&.close
   end
@@ -146,39 +160,88 @@ class BadDataTest < Minitest::Test
   end
 
   def test_timeout_and_other_threads_can_interrupt_a_long_iteration_step
-    Dir.mktmpdir do |dir|
-      path = File.join(dir, 'long-step.mmdb')
-      File.binwrite(path, long_step_database(29))
-      status, out, err = run_child(<<~RUBY)
-        $LOAD_PATH.unshift(#{File.expand_path('../lib', __dir__).dump})
-        require 'maxmind/db/rust'
-        require 'timeout'
+    run_long_step_child(<<~RUBY)
+      require 'timeout'
 
-        reader = MaxMind::DB::Rust::Reader.new(#{path.dump})
-        ticks = 0
-        Thread.new do
-          loop do
-            sleep 0.01
-            ticks += 1
-          end
-        end
-        begin
-          Timeout.timeout(0.5) { reader.first }
-          abort 'first returned without a timeout'
-        rescue Timeout::Error
-          puts ticks
-        end
-      RUBY
+      # Keep GC from hiding a leaked iterator when we check the mapping.
+      GC.disable
+      if File.readable?('/proc/self/maps')
+        mapped = -> { File.foreach('/proc/self/maps').any? { |line| line.include?(path) } }
+        abort 'database was never mapped' unless mapped.call
+      end
 
-      assert_predicate status, :success?, err
-      assert_operator out.to_i, :>=, 2, 'another thread could not run during first'
-    end
+      ready = Queue.new
+      ticks = 0
+      ticker = Thread.new do
+        ready << true
+        loop do
+          sleep 0.01
+          ticks += 1
+        end
+      end
+      ready.pop
+      begin
+        Timeout.timeout(0.5) do
+          ticks = 0
+          reader.first
+        ensure
+          ticker.kill
+        end
+        abort 'first returned without a timeout'
+      rescue Timeout::Error
+        ticker.join
+        abort 'another thread could not run during first' if ticks < 2
+      end
+
+      abort 'reader unusable after timeout' unless reader.get('128.0.0.0') == { 'a' => 'b' }
+      reader.close
+      abort 'close left the database mapped after timeout' if mapped&.call
+    RUBY
+  end
+
+  def test_sigint_interrupts_a_long_iteration_step
+    skip 'Requires POSIX signals' if Gem.win_platform?
+
+    run_long_step_child(<<~RUBY)
+      Signal.trap('INT', 'DEFAULT')
+      sender = Thread.new do
+        sleep 0.05
+        Process.kill('INT', Process.pid)
+      end
+      begin
+        reader.first
+        abort 'first returned without an interrupt'
+      rescue Interrupt
+        sender.join
+      end
+    RUBY
+  end
+
+  def test_iteration_resumes_after_a_signal_handler_calls_ruby
+    skip 'Requires POSIX signals' if Gem.win_platform?
+
+    run_long_step_child(<<~RUBY)
+      record = nil
+      Signal.trap('USR1') { record = reader.get('128.0.0.0') }
+      sender = Thread.new do
+        sleep 0.05
+        Process.kill('USR1', Process.pid)
+      end
+      rows = reader.map do |network, data|
+        abort 'signal handler did not run before the first result' unless record == { 'a' => 'b' }
+        [network.to_s, network.prefix, data]
+      end
+      sender.join
+      abort 'iteration lost its position' unless rows == [['128.0.0.0', 1, { 'a' => 'b' }]]
+    RUBY
   end
 
   def test_iteration_resumes_after_an_interrupt_check
     reader = MaxMind::DB::Rust::Reader.new(long_step_database(21), mode: MaxMind::DB::Rust::MODE_PARAM_IS_BUFFER)
 
-    assert_equal [[IPAddr.new('128.0.0.0/1'), { 'a' => 'b' }]], reader.to_a
+    rows = reader.map { |network, data| [network.to_s, network.prefix, data] }
+
+    assert_equal [['128.0.0.0', 1, { 'a' => 'b' }]], rows
   ensure
     reader&.close
   end
@@ -203,6 +266,23 @@ class BadDataTest < Minitest::Test
   def many_paths_database(ipv4_record)
     tree = (1..96).map { |child| one_node_tree(child, child) }.join + one_node_tree(ipv4_record, ipv4_record)
     handmade_database(tree:, ip_version: 6)
+  end
+
+  def run_long_step_child(body)
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, 'long-step.mmdb')
+      File.binwrite(path, long_step_database(29))
+      status, _out, err = run_child(<<~RUBY)
+        $LOAD_PATH.unshift(#{File.expand_path('../lib', __dir__).dump})
+        require 'maxmind/db/rust'
+
+        path = File.realpath(#{path.dump})
+        reader = MaxMind::DB::Rust::Reader.new(path, mode: MaxMind::DB::Rust::MODE_MMAP)
+        #{body}
+      RUBY
+
+      assert_predicate status, :success?, err
+    end
   end
 
   # Both branches at each level on the left lead to the same empty subtree.
