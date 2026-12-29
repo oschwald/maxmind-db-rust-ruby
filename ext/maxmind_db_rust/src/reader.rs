@@ -280,7 +280,9 @@ fn prefix_len_for_ip_network(ip: IpAddr, network: IpNetwork) -> usize {
 fn next_within_step<S: AsRef<[u8]>>(
     iter: &mut Within<'_, S>,
 ) -> Result<NetworkStep, MaxMindDbError> {
-    match iter.next_with_budget(1_000_000)? {
+    // Ruby can take several interrupt checks to switch threads. A million
+    // visits can take 50 ms when the nodes are scattered across the file.
+    match iter.next_with_budget(100_000)? {
         WithinStep::Item(lookup) => {
             let network = lookup.network()?;
             match lookup.decode()? {
