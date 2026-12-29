@@ -5,7 +5,27 @@ require 'rbconfig'
 require 'test_helper'
 
 class GcCompactionTest < Minitest::Test
+  include ChildProcessHelper
+
   TEST_DATA_DIR = File.join(__dir__, 'data', 'MaxMind-DB', 'test-data')
+
+  # The decoded record must survive collections in IPAddr.new before each
+  # yields it. A stale value can crash Ruby, so run this in a child process.
+  def test_iteration_keeps_decoded_records_alive
+    status, _out, err = run_child(<<~RUBY)
+      $LOAD_PATH.unshift(#{File.expand_path('../lib', __dir__).dump})
+      require 'maxmind/db/rust'
+
+      reader = MaxMind::DB::Rust::Reader.new(#{test_db_path.dump})
+      expected = reader.take(3)
+      GC.stress = true
+      actual = reader.take(3)
+      GC.stress = false
+      abort 'iteration changed under GC stress' unless actual == expected
+    RUBY
+
+    assert_predicate status, :success?, err
+  end
 
   # The string cache array's handle is kept in a Rust thread-local, so the
   # array must stay at the same address across compaction. This runs in a

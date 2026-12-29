@@ -227,9 +227,12 @@ impl NetworkIterator {
         loop {
             match self.step(ruby)? {
                 NetworkStep::Item(network, data) => {
+                    // IPAddr.new can trigger GC before we yield the record.
+                    let data = data.into_value();
                     let ipaddr =
                         ipaddr_class.funcall::<_, _, Value>("new", (network.to_string(),))?;
-                    return Ok(Some((ipaddr, data.into_value())));
+                    gc_guard(&data);
+                    return Ok(Some((ipaddr, data)));
                 }
                 NetworkStep::Paused => ruby.thread_check_ints()?,
                 NetworkStep::Done => return Ok(None),
