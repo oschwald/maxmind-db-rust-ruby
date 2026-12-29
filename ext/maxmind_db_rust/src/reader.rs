@@ -25,7 +25,7 @@ use magnus::{
     DataTypeFunctions, Exception, ExceptionClass, IntoValue, RArray, RClass, RHash, RModule,
     RString, Symbol, TypedData, Value,
 };
-use maxminddb_crate::{MaxMindDbError, PathElement, Reader as MaxMindReader, Within};
+use maxminddb_crate::{MaxMindDbError, PathElement, Reader as MaxMindReader, Within, WithinStep};
 use memmap2::Mmap;
 use std::{
     collections::VecDeque,
@@ -153,11 +153,17 @@ enum ReaderWithin<'reader> {
     Memory(Within<'reader, Vec<u8>>),
 }
 
+enum NetworkStep {
+    Item(IpNetwork, RubyDecodedValue),
+    Paused,
+    Done,
+}
+
 impl ReaderWithin<'_> {
-    fn next(&mut self) -> Option<Result<(IpNetwork, RubyDecodedValue), MaxMindDbError>> {
+    fn step(&mut self) -> Result<NetworkStep, MaxMindDbError> {
         match self {
-            ReaderWithin::Mmap(iter) => next_within_result(iter),
-            ReaderWithin::Memory(iter) => next_within_result(iter),
+            ReaderWithin::Mmap(iter) => next_within_step(iter),
+            ReaderWithin::Memory(iter) => next_within_step(iter),
         }
     }
 }
@@ -211,12 +217,27 @@ impl NetworkIterator {
         drop(iter);
     }
 
-    /// Advances one network. The lock is released before calling into Ruby.
+    /// Advances one network. An interrupt can run Ruby code or raise, so
+    /// check for it only after releasing the iterator lock.
     fn next_entry(
         &self,
         ruby: &magnus::Ruby,
         ipaddr_class: RClass,
     ) -> Result<Option<(Value, Value)>, Error> {
+        loop {
+            match self.step(ruby)? {
+                NetworkStep::Item(network, data) => {
+                    let ipaddr =
+                        ipaddr_class.funcall::<_, _, Value>("new", (network.to_string(),))?;
+                    return Ok(Some((ipaddr, data.into_value())));
+                }
+                NetworkStep::Paused => ruby.thread_check_ints()?,
+                NetworkStep::Done => return Ok(None),
+            }
+        }
+    }
+
+    fn step(&self, ruby: &magnus::Ruby) -> Result<NetworkStep, Error> {
         let result = {
             let mut iter = self.iter.lock().map_err(|_| {
                 Error::new(
@@ -225,29 +246,18 @@ impl NetworkIterator {
                 )
             })?;
             match iter.as_mut() {
-                Some(iter) => iter.with_dependent_mut(|_, iter| iter.next()),
-                None => None,
+                Some(iter) => iter.with_dependent_mut(|_, iter| iter.step()),
+                None => return Ok(NetworkStep::Done),
             }
         };
 
-        match result {
-            None => Ok(None),
-            Some(Ok((network, data))) => {
-                let ipaddr = ipaddr_class.funcall::<_, _, Value>("new", (network.to_string(),))?;
-                Ok(Some((ipaddr, data.into_value())))
-            }
-            Some(Err(MaxMindDbError::InvalidDatabase { .. }))
-            | Some(Err(MaxMindDbError::Decoding { .. }))
-            | Some(Err(MaxMindDbError::Io(_))) => Err(invalid_database_exception(ERR_BAD_DATA)),
+        result.map_err(|e| match e {
             // A valid database can reach a limit, so name the limit.
-            Some(Err(e @ MaxMindDbError::ResourceLimit { .. })) => Err(invalid_database_exception(
-                &format!("Database iteration failed: {e}"),
-            )),
-            Some(Err(e)) => Err(Error::new(
-                ruby.exception_runtime_error(),
-                format!("Database iteration failed: {}", e),
-            )),
-        }
+            MaxMindDbError::ResourceLimit { .. } => {
+                invalid_database_exception(&format!("Database iteration failed: {e}"))
+            }
+            _ => lookup_error(ruby, e, "Database iteration failed"),
+        })
     }
 }
 
@@ -264,25 +274,19 @@ fn prefix_len_for_ip_network(ip: IpAddr, network: IpNetwork) -> usize {
 }
 
 #[inline]
-fn next_within_result<S: AsRef<[u8]>>(
+fn next_within_step<S: AsRef<[u8]>>(
     iter: &mut Within<'_, S>,
-) -> Option<Result<(IpNetwork, RubyDecodedValue), MaxMindDbError>> {
-    loop {
-        match iter.next() {
-            None => return None,
-            Some(Err(e)) => return Some(Err(e)),
-            Some(Ok(lookup_result)) => {
-                let network = match lookup_result.network() {
-                    Ok(n) => n,
-                    Err(e) => return Some(Err(e)),
-                };
-                match lookup_result.decode::<RubyDecodedValue>() {
-                    Ok(Some(data)) => return Some(Ok((network, data))),
-                    Ok(None) => continue, // Skip networks without data
-                    Err(e) => return Some(Err(e)),
-                }
+) -> Result<NetworkStep, MaxMindDbError> {
+    match iter.next_with_budget(1_000_000)? {
+        WithinStep::Item(lookup) => {
+            let network = lookup.network()?;
+            match lookup.decode()? {
+                Some(data) => Ok(NetworkStep::Item(network, data)),
+                None => Ok(NetworkStep::Paused), // Skip networks without data.
             }
         }
+        WithinStep::Paused => Ok(NetworkStep::Paused),
+        WithinStep::Done => Ok(NetworkStep::Done),
     }
 }
 

@@ -349,10 +349,12 @@ Iterate over networks in the database.
 
 **Returns:** Enumerator if no block given
 
-On a large crafted file, one step can block all Ruby threads for many seconds,
-and `Timeout` and Ctrl-C cannot interrupt it. Run `verify` first on a file that
-you do not trust. A crafted file can pass `verify` and still block, so iterate in
-a separate process if that matters.
+During a long search for the next network, `each` periodically checks for
+Ruby interrupts. Other threads can run, and `Timeout` and Ctrl-C can interrupt
+the search.
+
+Run `verify` first on a file you do not trust. Iterating over a crafted file
+can still take a long time, even if it passes `verify`.
 
 **Raises:**
 

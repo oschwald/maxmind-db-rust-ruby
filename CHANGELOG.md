@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Upgraded the `maxminddb` crate from 0.34.1 to 0.35.0 and `magnus` from
   0.9.4 to 0.9.5. The `magnus` update fixes a build error on Ruby 4.1 on Windows.
 
+### Fixed
+
+- `Reader#each` and Enumerable methods such as `first` now let other Ruby
+  threads run during a long search for the next network. `Timeout` and Ctrl-C
+  can interrupt the search.
+
 ## [0.9.0] - 2026-12-23
 
 ### Changed

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'tmpdir'
 
 class BadDataTest < Minitest::Test
   include ChildProcessHelper
@@ -125,8 +126,7 @@ class BadDataTest < Minitest::Test
     reader&.close
   end
 
-  # Without a limit in the crate, these calls hang and nothing can interrupt
-  # them, so they run in a child process.
+  # Without the visit limit these calls can hang, so run them in a child process.
   def test_tree_with_too_many_paths_raises_invalid_database_error
     database = many_paths_database(97)
 
@@ -143,6 +143,44 @@ class BadDataTest < Minitest::Test
 
     assert_equal %w[0.0.0.0 128.0.0.0], out.split
     assert_match(/visited too many search tree nodes/, message)
+  end
+
+  def test_timeout_and_other_threads_can_interrupt_a_long_iteration_step
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, 'long-step.mmdb')
+      File.binwrite(path, long_step_database(29))
+      status, out, err = run_child(<<~RUBY)
+        $LOAD_PATH.unshift(#{File.expand_path('../lib', __dir__).dump})
+        require 'maxmind/db/rust'
+        require 'timeout'
+
+        reader = MaxMind::DB::Rust::Reader.new(#{path.dump})
+        ticks = 0
+        Thread.new do
+          loop do
+            sleep 0.01
+            ticks += 1
+          end
+        end
+        begin
+          Timeout.timeout(0.5) { reader.first }
+          abort 'first returned without a timeout'
+        rescue Timeout::Error
+          puts ticks
+        end
+      RUBY
+
+      assert_predicate status, :success?, err
+      assert_operator out.to_i, :>=, 2, 'another thread could not run during first'
+    end
+  end
+
+  def test_iteration_resumes_after_an_interrupt_check
+    reader = MaxMind::DB::Rust::Reader.new(long_step_database(21), mode: MaxMind::DB::Rust::MODE_PARAM_IS_BUFFER)
+
+    assert_equal [[IPAddr.new('128.0.0.0/1'), { 'a' => 'b' }]], reader.to_a
+  ensure
+    reader&.close
   end
 
   def test_verify_accepts_identical_subtrees_stored_once
@@ -165,6 +203,17 @@ class BadDataTest < Minitest::Test
   def many_paths_database(ipv4_record)
     tree = (1..96).map { |child| one_node_tree(child, child) }.join + one_node_tree(ipv4_record, ipv4_record)
     handmade_database(tree:, ip_version: 6)
+  end
+
+  # Both branches at each level on the left lead to the same empty subtree.
+  # Reaching the record on the right takes 2^depth visits, including the root.
+  # Pad the tree so the limit of 128 visits per node allows the whole walk.
+  def long_step_database(depth)
+    nodes = (2**depth) / 128
+    tree = one_node_tree(1, nodes + 16)
+    (2..depth).each { |child| tree << one_node_tree(child, child) }
+    tree << one_node_tree(nodes, nodes)
+    handmade_database(tree: tree.ljust(nodes * 6, "\0"))
   end
 
   # Returns the output of the call and the message of its error.
